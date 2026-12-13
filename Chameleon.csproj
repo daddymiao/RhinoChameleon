@@ -11,7 +11,7 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Version>1.0</Version>
+    <Version>1.1</Version>
     <Title>Chameleon</Title>
     <Company>Chameleon Authors</Company>
     <Description>Make2D with solid fills for every visible surface, on layers that mirror the source layers - ready to restyle in Illustrator.</Description>

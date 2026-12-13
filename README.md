@@ -21,7 +21,9 @@ Make2D
 1. Set up the view you want to draw (any parallel or perspective model view, or an active detail).
 2. Run `ChameleonMake2D` and select the objects. You can pick polysurfaces, surfaces, extrusions,
    meshes, SubDs, block instances (including nested blocks) and curves.
-3. Press Enter. The line work and the fills are created together, so they always line up.
+3. Press Enter. The **Chameleon Make2D** settings window opens, like Rhino's Make2D dialog. Choose
+   your options and click **OK**. The line work and the fills are created together, so they always
+   line up.
 
 Placement: if the view is a plan (Top-style camera), the drawing keeps its world XY coordinates and
 sits on top of the model. Any other view is placed with its lower-left corner at the world origin.
@@ -31,6 +33,7 @@ sits on top of the model. Any other view is placed with its lower-left corner at
 2. Run `ChameleonFill` and select the same 3D objects, then press Enter.
 3. Select the existing Make2D curves (the whole visible drawing; curves on `Hidden` layers are
    skipped automatically) and press Enter.
+4. The **Chameleon Fill** settings window opens with the fill options. Click **OK**.
 
 The fills are built from *your* curves, so they match your line work exactly, including any edits
 you made afterwards. The top-level layer name is taken from your drawing. If you press Enter
@@ -41,13 +44,20 @@ That usually means the camera has moved since the Make2D.
 
 ## Options
 
-| Option | Default | What it does |
+The settings window opens each time you run a command and remembers your last choices.
+
+To run without the window (in macros, toolbar buttons or scripts), put a dash in front:
+`-ChameleonMake2D` or `-ChameleonFill`. The same settings are then offered as command-line options
+while you select objects.
+
+| Setting (command-line name) | Default | What it does |
 |---|---|---|
 | `HiddenLines` | No | Also output hidden lines (`ChameleonMake2D` only) |
 | `TangentEdges` | Yes | Draw tangent edges on `Visible::Tangents` (`ChameleonMake2D` only) |
 | `Fills` | Yes | Create the fills (`ChameleonMake2D` only) |
 | `JoinCurves` | Yes | Join line segments from the same object into longer curves (`ChameleonMake2D` only) |
 | `SplitByOrientation` | No | Adds a sub-layer for which way each surface faces: `Up`, `Down`, `Sloped-Up`, `Sloped-Down`, `Vertical-N/E/S/W` (world +Y = north). Each one gets a different shade, so axonometrics come out shaded |
+| Horizontal / vertical tolerance | 10° | How far from flat or upright a surface can be and still count as `Up`/`Down` or `Vertical` (window only) |
 | `DepthBands` | 0 | Splits fills into N bands by distance from the camera (`Depth 01` is nearest). Useful for atmospheric depth in elevations |
 | `MergeFragments` | Yes | Joins touching pieces of the same surface into one hatch |
 | `RootLayer` | Make2D | Name of the top-level layer |
