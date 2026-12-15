@@ -1,5 +1,12 @@
 {
   "profiles": {
+    "Rhino 9": {
+      "commandName": "Executable",
+      "executablePath": "C:\\Program Files\\Rhino 9\\System\\Rhino.exe",
+      "environmentVariables": {
+        "RHINO_PACKAGE_DIRS": "$(ProjectDir)$(OutputPath)\\"
+      }
+    },
     "Rhino 8 - netcore": {
       "commandName": "Executable",
       "executablePath": "C:\\Program Files\\Rhino 8\\System\\Rhino.exe",

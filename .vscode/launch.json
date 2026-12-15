@@ -2,6 +2,28 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "name": "Rhino 9",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build",
+      "program": "",
+      "osx": {
+        "program": "/Applications/Rhino 9.app/Contents/MacOS/Rhinoceros",
+        "args": [],
+      },
+      "windows": {
+        "program": "C:\\Program Files\\Rhino 9\\System\\Rhino.exe",
+        "targetArchitecture": "x86_64",
+        "args": []
+      },
+      "env": {
+        "RHINO_PACKAGE_DIRS": "${workspaceFolder}/bin/Debug"
+      },
+      "cwd": "${workspaceFolder}",
+      "stopAtEntry": false,
+      "console": "internalConsole"
+    },
+    {
       "name": "Rhino 8 - netcore",
       "type": "coreclr",
       "request": "launch",

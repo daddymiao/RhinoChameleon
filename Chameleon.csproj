@@ -1,8 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- Rhino 8 Windows/Mac (.NET 7) and Rhino 8 running on .NET Framework -->
-    <TargetFrameworks>net7.0;net48</TargetFrameworks>
+    <!--
+      net8.0 : Rhino 9 (Windows and Mac), built against the Rhino 9 SDK
+      net7.0 : Rhino 8 (Windows and Mac)
+      net48  : Rhino 8 started in .NET Framework mode (Windows)
+    -->
+    <TargetFrameworks>net8.0;net7.0;net48</TargetFrameworks>
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <TargetExt>.rhp</TargetExt>
     <NoWarn>NU1701</NoWarn>
@@ -11,7 +15,7 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Version>1.1</Version>
+    <Version>1.2</Version>
     <Title>Chameleon</Title>
     <Company>Chameleon Authors</Company>
     <Description>Make2D with solid fills for every visible surface, on layers that mirror the source layers - ready to restyle in Illustrator.</Description>
@@ -21,13 +25,22 @@
     <EmbeddedResource Include="EmbeddedResources\**\*" />
   </ItemGroup>
 
-  <ItemGroup>
+  <!-- Rhino 9 SDK for the Rhino 9 build, Rhino 8 SDK for the others. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <PackageReference Include="RhinoCommon" Version="9.2.26342.13001" ExcludeAssets="runtime" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' != 'net8.0'">
     <PackageReference Include="RhinoCommon" Version="8.0.23304.9001" ExcludeAssets="runtime" />
   </ItemGroup>
 
-  <!-- Every Release build copies the Rhino 8 plug-in to dist/ so it can be committed and downloaded from GitHub. -->
-  <Target Name="CopyPluginToDist" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' AND '$(TargetFramework)' == 'net7.0'">
-    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MSBuildProjectDirectory)/dist" />
+  <!--
+    Every Release build copies the plug-ins into dist/ so they can be committed and downloaded:
+      dist/Rhino9/Chameleon.rhp  (Rhino 9)
+      dist/Chameleon.rhp         (Rhino 8; kept at this path so existing installs keep updating)
+  -->
+  <Target Name="CopyPluginToDist" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <Copy Condition="'$(TargetFramework)' == 'net8.0'" SourceFiles="$(TargetPath)" DestinationFolder="$(MSBuildProjectDirectory)/dist/Rhino9" />
+    <Copy Condition="'$(TargetFramework)' == 'net7.0'" SourceFiles="$(TargetPath)" DestinationFolder="$(MSBuildProjectDirectory)/dist" />
   </Target>
 
 </Project>

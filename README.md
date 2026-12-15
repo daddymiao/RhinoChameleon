@@ -1,4 +1,4 @@
-# Chameleon: Make2D with fills for Rhino 8
+# Chameleon: Make2D with fills for Rhino 8 and 9
 
 Rhino's Make2D only gives you lines. Chameleon also makes a **solid hatch for every visible surface**.
 Each hatch goes on a layer that mirrors the layer the surface came from in the 3D model. Export the
@@ -86,18 +86,26 @@ Your option choices are kept between sessions. Each hatch also stores user text 
 
 ## Installing and updating
 
-The ready-to-use plug-in is always at **`dist/Chameleon.rhp`** in this repo (Rhino 8, Mac and
-Windows). It is rebuilt and committed with every code change.
+The ready-to-use plug-ins are in `dist/`. Both are rebuilt and committed with every code change.
+
+| Rhino version | File (Mac and Windows) |
+|---|---|
+| **Rhino 9** | `dist/Rhino9/Chameleon.rhp` |
+| **Rhino 8** | `dist/Chameleon.rhp` |
+
+Use the file for your Rhino version. Rhino 8 and Rhino 9 each keep their own plug-in list, so if
+you use both, install the matching file once in each. In the steps below, "the `.rhp`" means the
+file for your version.
 
 ### Install once
 1. Clone this repo somewhere permanent, e.g. `~/Documents/RhinoChameleon`. If you would rather not
-   use git, download `dist/Chameleon.rhp` into a permanent folder instead.
+   use git, download the `.rhp` for your Rhino version into a permanent folder instead.
 2. Load the plug-in into Rhino **from that location**, once:
-   * **Windows:** drag `dist/Chameleon.rhp` onto the Rhino window, or use
+   * **Windows:** drag the `.rhp` onto the Rhino window, or use
      **Tools → Options → Plug-ins → Install…**
    * **Mac:** dragging an `.rhp` onto Rhino for Mac opens the import prompt, so run this once
      instead. Type `ScriptEditor`, create a new **C#** script, paste the code below, click **Run** and
-     pick `dist/Chameleon.rhp`. The command line should say `Chameleon install: Success`.
+     pick the `.rhp`. The command line should say `Chameleon install: Success`.
      ```csharp
      // #! csharp
      using System;
@@ -117,8 +125,8 @@ update, replace the file at that same location:
 1. **Quit Rhino.**
 2. Get the new file:
    * if you cloned the repo, run `git pull` in it (or click **Pull** in GitHub Desktop);
-   * if you downloaded the file, download the new `dist/Chameleon.rhp` over the old one, with
-     the same name in the same folder.
+   * if you downloaded the file, download the new `.rhp` over the old one, with the same name in
+     the same folder.
 3. Start Rhino. The new version loads.
 
 Don't move or rename the file after installing. If you do, run the one-time install again from the
@@ -128,9 +136,16 @@ new location.
 ```
 dotnet build -c Release
 ```
-This needs the .NET 8 SDK. It produces `bin/Release/net7.0/Chameleon.rhp` and
-`bin/Release/net48/Chameleon.rhp`, and copies the `net7.0` build to `dist/Chameleon.rhp`. In VS
-Code or Visual Studio, the "Rhino 8 - netcore" launch profile starts Rhino with the plug-in loaded.
+This needs the .NET 8 SDK. It builds three versions:
+
+| Build | For | Built against | Copied to |
+|---|---|---|---|
+| `net8.0` | Rhino 9 | RhinoCommon 9 | `dist/Rhino9/Chameleon.rhp` |
+| `net7.0` | Rhino 8 | RhinoCommon 8 | `dist/Chameleon.rhp` |
+| `net48` | Rhino 8 in .NET Framework mode (Windows) | RhinoCommon 8 | not copied |
+
+In VS Code or Visual Studio, the "Rhino 9" and "Rhino 8 - netcore" launch profiles start Rhino with
+the plug-in loaded.
 
 ## Known limits
 * **Clipping planes / section cuts are not handled yet.** Fills inside a section cut would be taken
