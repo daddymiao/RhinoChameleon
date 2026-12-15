@@ -32,8 +32,12 @@ namespace Chameleon
             return vp;
         }
 
-        /// <summary>Object selection with the command options on the same prompt.</summary>
-        public static Result SelectModelObjects(string prompt, ChameleonOptions o, bool make2DOptions, out List<RhinoObject> objects)
+        /// <summary>
+        /// Object selection. With <paramref name="commandLineOptions"/> the settings are offered as
+        /// command-line options on the same prompt (scripted "-Chameleon..." commands); otherwise the
+        /// settings come from <see cref="OptionsDialog"/> afterwards.
+        /// </summary>
+        public static Result SelectModelObjects(string prompt, ChameleonOptions o, bool make2DOptions, bool commandLineOptions, out List<RhinoObject> objects)
         {
             objects = null;
             using (var go = new GetObject())
@@ -57,17 +61,21 @@ namespace Chameleon
                     var optMerge = new OptionToggle(o.MergeFragments, "No", "Yes");
                     var optJoin = new OptionToggle(o.JoinCurves, "No", "Yes");
 
-                    if (make2DOptions)
+                    int optRoot = -1;
+                    if (commandLineOptions && make2DOptions)
                     {
                         go.AddOptionToggle("HiddenLines", ref optHidden);
                         go.AddOptionToggle("TangentEdges", ref optTangent);
                         go.AddOptionToggle("Fills", ref optFills);
                         go.AddOptionToggle("JoinCurves", ref optJoin);
                     }
-                    go.AddOptionToggle("SplitByOrientation", ref optOrient);
-                    go.AddOptionInteger("DepthBands", ref optBands);
-                    go.AddOptionToggle("MergeFragments", ref optMerge);
-                    int optRoot = go.AddOption("RootLayer", SafeOptionValue(o.RootLayer));
+                    if (commandLineOptions)
+                    {
+                        go.AddOptionToggle("SplitByOrientation", ref optOrient);
+                        go.AddOptionInteger("DepthBands", ref optBands);
+                        go.AddOptionToggle("MergeFragments", ref optMerge);
+                        optRoot = go.AddOption("RootLayer", SafeOptionValue(o.RootLayer));
+                    }
 
                     var res = go.GetMultiple(1, 0);
 
@@ -81,7 +89,7 @@ namespace Chameleon
 
                     if (res == GetResult.Option)
                     {
-                        if (go.OptionIndex() == optRoot)
+                        if (optRoot >= 0 && go.OptionIndex() == optRoot)
                         {
                             var gs = new GetString();
                             gs.SetCommandPrompt("Name of the top-level drawing layer");
@@ -107,6 +115,13 @@ namespace Chameleon
         {
             var chars = (s ?? "").Where(char.IsLetterOrDigit).ToArray();
             return chars.Length > 0 ? new string(chars) : "Make2D";
+        }
+
+        /// <summary>Shows the settings window; returns false if the user cancelled.</summary>
+        public static bool ShowOptionsDialog(ChameleonOptions o, string title, RhinoViewport vp, bool lineOptions, string fixedRootLayer)
+        {
+            var dialog = new OptionsDialog(o, title, vp.Name, lineOptions, fixedRootLayer);
+            return dialog.ShowModal(Rhino.UI.RhinoEtoApp.MainWindow);
         }
 
         public static void Report(Make2DEngine engine)
@@ -140,8 +155,11 @@ namespace Chameleon
             if (vp == null) { RhinoApp.WriteLine(err); return Result.Failure; }
 
             var o = ChameleonOptions.Load();
-            var sel = ChameleonCommon.SelectModelObjects("Select objects to draw (Make2D with fills)", o, true, out var objects);
+            bool interactive = mode == RunMode.Interactive;
+            var sel = ChameleonCommon.SelectModelObjects("Select objects to draw (Make2D with fills)", o, true, !interactive, out var objects);
             if (sel != Result.Success) return sel;
+            if (interactive && !ChameleonCommon.ShowOptionsDialog(o, "Chameleon Make2D", vp, true, null))
+                return Result.Cancel;
             o.Save();
 
             RhinoApp.WriteLine($"Chameleon: computing hidden lines for {objects.Count} object(s) in \"{vp.Name}\"...");
@@ -196,13 +214,13 @@ namespace Chameleon
             if (vp == null) { RhinoApp.WriteLine(err); return Result.Failure; }
 
             var o = ChameleonOptions.Load();
-            var sel = ChameleonCommon.SelectModelObjects("Select the 3D objects the Make2D drawing was made from", o, false, out var objects);
+            bool interactive = mode == RunMode.Interactive;
+            var sel = ChameleonCommon.SelectModelObjects("Select the 3D objects the Make2D drawing was made from", o, false, !interactive, out var objects);
             if (sel != Result.Success) return sel;
-            o.Save();
 
             // The existing Make2D drawing.
             List<Curve> drawing = new List<Curve>();
-            string rootLayer = o.RootLayer;
+            string inferredRoot = null;
             using (var gc = new GetObject())
             {
                 gc.SetCommandPrompt("Select the existing Make2D curves (Enter to create fills at the default Make2D position)");
@@ -223,7 +241,7 @@ namespace Chameleon
                         var path = layer?.FullPath ?? "";
                         var parts = path.Split(new[] { "::" }, StringSplitOptions.None);
                         if (parts.Any(p => p.Equals("Hidden", StringComparison.OrdinalIgnoreCase))) continue;
-                        if (drawing.Count == 0 && parts.Length > 1) rootLayer = parts[0];
+                        if (drawing.Count == 0 && parts.Length > 1) inferredRoot = parts[0];
                         var c = r.Curve()?.DuplicateCurve();
                         if (c != null) drawing.Add(c);
                     }
@@ -231,6 +249,12 @@ namespace Chameleon
                 }
                 else if (res != GetResult.Nothing) return gc.CommandResult();
             }
+
+            if (drawing.Count == 0) inferredRoot = null;
+            if (interactive && !ChameleonCommon.ShowOptionsDialog(o, "Chameleon Fill", vp, false, inferredRoot))
+                return Result.Cancel;
+            o.Save();
+            string rootLayer = inferredRoot ?? o.RootLayer;
 
             RhinoApp.WriteLine($"Chameleon: computing hidden lines for {objects.Count} object(s) in \"{vp.Name}\"...");
             var engine = new Make2DEngine(doc, vp, o);
