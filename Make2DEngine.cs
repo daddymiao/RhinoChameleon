@@ -32,6 +32,7 @@ namespace Chameleon
         public GeometryBase Geometry;
         public int LayerIndex;
         public BoundingBox RayBox;
+        public BoundingBox ExactBox;   // box of the exact geometry, for the exact ray fallback
         public Mesh RayMesh;          // null for curves
         public int[] FaceStarts;      // first mesh face of each brep face (+ sentinel); null for meshes
 
@@ -141,6 +142,9 @@ namespace Chameleon
             if (layerIndex < 0 || layerIndex >= _doc.Layers.Count) layerIndex = _doc.Layers.CurrentLayerIndex;
 
             var s = new SourceItem { Index = Sources.Count, ObjectId = id, Geometry = g, LayerIndex = layerIndex };
+            var exact = g.GetBoundingBox(true);
+            exact.Inflate(Math.Max(_tol * 10, exact.Diagonal.Length * 1e-6));
+            s.ExactBox = exact;
             BuildRayMesh(s);
             _worldBox.Union(g.GetBoundingBox(true));
             Sources.Add(s);
@@ -328,6 +332,13 @@ namespace Chameleon
             public double Depth;
         }
 
+        /// <summary>Region statistics from the last <see cref="BuildFills"/> run.</summary>
+        public int RegionCount { get; private set; }
+        public int FilledRegions { get; private set; }
+        public int BackgroundRegions { get; private set; }
+        public int UntestableRegions { get; private set; }
+        public int SliverRegions { get; private set; }
+
         /// <summary>
         /// Splits the plane into the closed regions bounded by <paramref name="drawingCurves"/>
         /// (in drawing coordinates) and identifies the surface visible in each.
@@ -337,7 +348,17 @@ namespace Chameleon
             var fills = new List<DrawingFill>();
             var plane = new Plane(new Point3d(0, 0, Elevation), Vector3d.ZAxis);
 
-            CurveBooleanRegions regions = Curve.CreateBooleanRegions(drawingCurves, plane, false, _tol);
+            // Hidden-line output often stops a hair short of the line it runs into (where one object
+            // disappears behind another). Such a gap lets a region leak into the outside, and then it
+            // gets no fill at all. Extending every open curve a little past its ends closes these
+            // gaps; the overshoots are dangling ends, which don't create regions.
+            var extent = BoundingBox.Empty;
+            foreach (var c in drawingCurves) if (c != null) extent.Union(c.GetBoundingBox(true));
+            double gap = Math.Max(_tol * 20, extent.Diagonal.Length * 1e-5);
+            double sliverArea = gap * gap * 4;   // regions this small are overshoot artifacts
+            var curves = CloseGaps(drawingCurves, gap);
+
+            CurveBooleanRegions regions = Curve.CreateBooleanRegions(curves, plane, false, _tol);
             if (regions == null || regions.RegionCount == 0)
             {
                 Warnings.Add("No closed regions were found in the drawing curves.");
@@ -345,7 +366,7 @@ namespace Chameleon
             }
 
             int count = regions.RegionCount;
-            int missed = 0;
+            int background = 0, untestable = 0, slivers = 0;
             bool meter = Rhino.UI.StatusBar.ShowProgressMeter(0, count, "Chameleon fills", true, true) != 0;
             try
             {
@@ -361,9 +382,13 @@ namespace Chameleon
                     Curve[] boundaries = regions.RegionCurves(r);
                     if (boundaries == null || boundaries.Length == 0) continue;
 
-                    var fill = ClassifyRegion(boundaries, plane);
-                    if (fill == null) { missed++; continue; }
-                    fills.Add(fill);
+                    var amp = AreaMassProperties.Compute(boundaries[0]);
+                    if (amp != null && amp.Area < sliverArea) { slivers++; continue; }
+
+                    var fill = ClassifyRegion(boundaries, plane, out bool noSamples);
+                    if (fill != null) fills.Add(fill);
+                    else if (noSamples) untestable++;
+                    else background++;
                 }
             }
             finally
@@ -372,15 +397,73 @@ namespace Chameleon
                 regions.Dispose();
             }
 
-            if (missed > 0)
-                Warnings.Add($"{missed} of {count} region(s) showed background (no surface) and were left unfilled.");
+            RegionCount = count;
+            FilledRegions = fills.Count;
+            BackgroundRegions = background;
+            UntestableRegions = untestable;
+            SliverRegions = slivers;
             return fills;
         }
 
-        DrawingFill ClassifyRegion(Curve[] boundaries, Plane plane)
+        /// <summary>
+        /// Extends open curve ends that don't already meet another curve's end by
+        /// <paramref name="gap"/> (straight extension), so near-miss junctions become crossings.
+        /// Ends that already meet are left alone, so joined line work doesn't start overlapping.
+        /// </summary>
+        List<Curve> CloseGaps(IList<Curve> curves, double gap)
+        {
+            var list = curves.Where(c => c != null).ToList();
+
+            // Spatial hash of all open-curve end points.
+            double cell = Math.Max(_tol * 4, 1e-9);
+            var grid = new Dictionary<(long, long), List<(int curve, Point3d pt)>>();
+            (long, long) Key(Point3d p) => ((long)Math.Floor(p.X / cell), (long)Math.Floor(p.Y / cell));
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i].IsClosed) continue;
+                foreach (var p in new[] { list[i].PointAtStart, list[i].PointAtEnd })
+                {
+                    var k = Key(p);
+                    if (!grid.TryGetValue(k, out var bucket)) grid[k] = bucket = new List<(int, Point3d)>();
+                    bucket.Add((i, p));
+                }
+            }
+            bool MeetsAnotherEnd(int self, Point3d p)
+            {
+                var (kx, ky) = Key(p);
+                for (long x = kx - 1; x <= kx + 1; x++)
+                    for (long y = ky - 1; y <= ky + 1; y++)
+                        if (grid.TryGetValue((x, y), out var bucket))
+                            foreach (var (curve, q) in bucket)
+                                if (curve != self && p.DistanceTo(q) <= _tol * 2) return true;
+                return false;
+            }
+
+            var result = new List<Curve>(list.Count);
+            for (int i = 0; i < list.Count; i++)
+            {
+                var c = list[i];
+                if (c.IsClosed) { result.Add(c); continue; }
+                bool extendStart = !MeetsAnotherEnd(i, c.PointAtStart);
+                bool extendEnd = !MeetsAnotherEnd(i, c.PointAtEnd);
+                Curve extended = c;
+                try
+                {
+                    if (extendStart && extendEnd) extended = c.Extend(CurveEnd.Both, gap, CurveExtensionStyle.Line) ?? c;
+                    else if (extendStart) extended = c.Extend(CurveEnd.Start, gap, CurveExtensionStyle.Line) ?? c;
+                    else if (extendEnd) extended = c.Extend(CurveEnd.End, gap, CurveExtensionStyle.Line) ?? c;
+                }
+                catch (Exception) { extended = c; }
+                result.Add(extended);
+            }
+            return result;
+        }
+
+        DrawingFill ClassifyRegion(Curve[] boundaries, Plane plane, out bool noSamples)
         {
             var samples = SampleInterior(boundaries, plane);
-            if (samples.Count == 0) return null;
+            noSamples = samples.Count == 0;
+            if (noSamples) return null;
 
             var votes = new Dictionary<long, Vote>();
             double missWeight = 0, hitWeight = 0;
@@ -419,27 +502,22 @@ namespace Chameleon
         /// <summary>Points strictly inside a region, weighted by the area they represent.</summary>
         List<(Point3d, double)> SampleInterior(Curve[] boundaries, Plane plane)
         {
-            const int maxSamples = 7;
+            const int maxSamples = 9;
             var result = new List<(Point3d, double)>();
             var tris = new List<(Point3d, double)>();
 
+            // 1. Triangulate the region (holes included) and use the biggest triangles' centres.
             Brep[] breps = Brep.CreatePlanarBreps(boundaries, _tol);
-            if (breps != null)
+            if (breps != null && breps.Length > 0)
             {
                 foreach (var b in breps)
-                {
-                    var meshes = Mesh.CreateFromBrep(b, MeshingParameters.FastRenderMesh);
-                    if (meshes == null) continue;
-                    foreach (var m in meshes)
-                    {
-                        foreach (var f in m.Faces)
-                        {
-                            Point3d a = m.Vertices[f.A], bb = m.Vertices[f.B], c = m.Vertices[f.C];
-                            AddTri(tris, a, bb, c);
-                            if (f.IsQuad) AddTri(tris, a, c, m.Vertices[f.D]);
-                        }
-                    }
-                }
+                    AddMeshTris(tris, Mesh.CreateFromBrep(b, MeshingParameters.FastRenderMesh));
+            }
+            else
+            {
+                // Planar surface failed: triangulate the outer boundary; IsInside drops points in holes.
+                var m = Mesh.CreateFromPlanarBoundary(boundaries[0], MeshingParameters.FastRenderMesh, _tol);
+                if (m != null) AddMeshTris(tris, new[] { m });
             }
 
             foreach (var (pt, area) in tris.OrderByDescending(t => t.Item2))
@@ -448,6 +526,24 @@ namespace Chameleon
                 if (IsInside(pt, boundaries, plane)) result.Add((pt, area));
             }
 
+            // 2. Few or no usable triangles (thin or awkward shapes): scan a grid over the region.
+            if (result.Count < 3)
+            {
+                var box = boundaries[0].GetBoundingBox(true);
+                const int n = 16;
+                double dx = (box.Max.X - box.Min.X) / n, dy = (box.Max.Y - box.Min.Y) / n;
+                if (dx > 0 && dy > 0)
+                {
+                    for (int i = 0; i < n && result.Count < maxSamples; i++)
+                        for (int j = 0; j < n && result.Count < maxSamples; j++)
+                        {
+                            var p = new Point3d(box.Min.X + (i + 0.5) * dx, box.Min.Y + (j + 0.5) * dy, plane.OriginZ);
+                            if (IsInside(p, boundaries, plane)) result.Add((p, dx * dy));
+                        }
+                }
+            }
+
+            // 3. Last resort: the area centroid.
             if (result.Count == 0)
             {
                 var amp = AreaMassProperties.Compute(boundaries[0]);
@@ -455,6 +551,21 @@ namespace Chameleon
                     result.Add((amp.Centroid, amp.Area));
             }
             return result;
+        }
+
+        static void AddMeshTris(List<(Point3d, double)> tris, IEnumerable<Mesh> meshes)
+        {
+            if (meshes == null) return;
+            foreach (var m in meshes)
+            {
+                if (m == null) continue;
+                foreach (var f in m.Faces)
+                {
+                    Point3d a = m.Vertices[f.A], b = m.Vertices[f.B], c = m.Vertices[f.C];
+                    AddTri(tris, a, b, c);
+                    if (f.IsQuad) AddTri(tris, a, c, m.Vertices[f.D]);
+                }
+            }
         }
 
         static void AddTri(List<(Point3d, double)> tris, Point3d a, Point3d b, Point3d c)
@@ -491,6 +602,7 @@ namespace Chameleon
             var line = new Line(a, b);
             var ray = new Ray3d(a, dir);
 
+            // Fast path: render-quality meshes of every source.
             double bestT = double.MaxValue;
             int bestFace = -1;
             SourceItem best = null;
@@ -504,13 +616,53 @@ namespace Chameleon
                     bestT = t; best = s; bestFace = faceIds[0];
                 }
             }
-            if (best == null) return false;
+            if (best != null)
+            {
+                hitSource = best;
+                brepFace = best.BrepFaceFromMeshFace(bestFace);
+                normal = new Vector3d(best.RayMesh.FaceNormals[bestFace]);
+                if (normal * dir > 0) normal = -normal;    // the side that faces the viewer
+                depth = DepthOf(ray.PointAt(bestT));
+                return true;
+            }
 
-            hitSource = best;
-            brepFace = best.BrepFaceFromMeshFace(bestFace);
-            normal = new Vector3d(best.RayMesh.FaceNormals[bestFace]);
-            if (normal * dir > 0) normal = -normal;    // the side that faces the viewer
-            depth = DepthOf(ray.PointAt(bestT));
+            // The mesh of a curved surface lies slightly inside the real surface, so lines of sight
+            // close to its outline can slip past the mesh. Check the exact (trimmed) faces instead.
+            return CastRayExact(line, dir, out hitSource, out brepFace, out normal, out depth);
+        }
+
+        bool CastRayExact(Line line, Vector3d dir, out SourceItem hitSource, out int brepFace, out Vector3d normal, out double depth)
+        {
+            hitSource = null; brepFace = -1; normal = Vector3d.Unset; depth = 0;
+            double bestT = double.MaxValue;
+            Point3d bestPoint = Point3d.Unset;
+            BrepFace bestBrepFace = null;
+            var lineCurve = new LineCurve(line);
+
+            foreach (var s in Sources)
+            {
+                if (!(s.Geometry is Brep brep)) continue;
+                if (!Intersection.LineBox(line, s.ExactBox, 0.0, out Interval _)) continue;
+                foreach (var face in brep.Faces)
+                {
+                    var fbox = face.GetBoundingBox(true);
+                    fbox.Inflate(_tol * 10);
+                    if (!Intersection.LineBox(line, fbox, 0.0, out Interval _)) continue;
+                    if (!Intersection.CurveBrepFace(lineCurve, face, _tol, out Curve[] _, out Point3d[] pts) || pts == null) continue;
+                    foreach (var p in pts)
+                    {
+                        double t = (p - line.From) * dir;
+                        if (t >= 0 && t < bestT) { bestT = t; bestPoint = p; hitSource = s; brepFace = face.FaceIndex; bestBrepFace = face; }
+                    }
+                }
+            }
+            if (hitSource == null) return false;
+
+            if (bestBrepFace.ClosestPoint(bestPoint, out double u, out double v))
+                normal = bestBrepFace.NormalAt(u, v);
+            if (!normal.IsValid || normal.IsZero) normal = -dir;
+            if (normal * dir > 0) normal = -normal;
+            depth = DepthOf(bestPoint);
             return true;
         }
 

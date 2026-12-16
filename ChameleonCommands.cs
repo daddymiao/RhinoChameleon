@@ -124,9 +124,20 @@ namespace Chameleon
             return dialog.ShowModal(Rhino.UI.RhinoEtoApp.MainWindow);
         }
 
-        public static void Report(Make2DEngine engine)
+        public static void Report(Make2DEngine engine, DrawingWriter writer, bool fillsRan)
         {
             foreach (var w in engine.Warnings) RhinoApp.WriteLine("Chameleon: " + w);
+            if (!fillsRan || engine.RegionCount == 0) return;
+
+            RhinoApp.WriteLine($"Chameleon: {engine.RegionCount} closed area(s) in the drawing, {engine.FilledRegions} filled.");
+            if (engine.BackgroundRegions > 0)
+                RhinoApp.WriteLine($"Chameleon:   {engine.BackgroundRegions} show no surface behind them (background, e.g. sky or a courtyard) and were left empty.");
+            if (engine.UntestableRegions > 0)
+                RhinoApp.WriteLine($"Chameleon:   {engine.UntestableRegions} were too thin to test and were left empty.");
+            if (engine.SliverRegions > 0)
+                RhinoApp.WriteLine($"Chameleon:   {engine.SliverRegions} hairline sliver(s) were skipped.");
+            if (writer != null && writer.FailedFills > 0)
+                RhinoApp.WriteLine($"Chameleon:   {writer.FailedFills} could not be turned into a hatch by Rhino.");
         }
 
         /// <summary>Tracks the Escape key while a long computation runs.</summary>
@@ -191,7 +202,7 @@ namespace Chameleon
             int nCurves = writer.AddCurves(curves);
             doc.Views.Redraw();
 
-            ChameleonCommon.Report(engine);
+            ChameleonCommon.Report(engine, writer, o.Fills);
             RhinoApp.WriteLine($"Chameleon: added {nCurves} curve(s) and {nFills} fill(s) under layer \"{o.RootLayer}\".");
             return Result.Success;
         }
@@ -308,7 +319,7 @@ namespace Chameleon
             int n = writer.AddFills(fills);
             doc.Views.Redraw();
 
-            ChameleonCommon.Report(engine);
+            ChameleonCommon.Report(engine, writer, true);
             RhinoApp.WriteLine($"Chameleon: added {n} fill(s) under \"{rootLayer}::Visible::Fills\".");
             return Result.Success;
         }
