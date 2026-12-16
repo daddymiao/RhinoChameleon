@@ -150,9 +150,14 @@ the plug-in loaded.
 ## Known limits
 * **Clipping planes / section cuts are not handled yet.** Fills inside a section cut would be taken
   from the geometry the clipping plane removes.
-* A region is only filled if its visible curves close it. Gaps in the line work (for example from
-  very low tolerances) leave that region unfilled. The command reports how many regions showed only
-  background.
+* A region is only filled if its visible curves close it. Hairline gaps (line ends that stop just
+  short of the line they run into) are closed automatically, by up to about 1/100,000 of the
+  drawing's size or 20× the model tolerance, whichever is larger. Bigger gaps still leave that
+  region unfilled.
+* At the end of each run, the command line reports how many closed areas were found and filled.
+  It also lists any left empty and why: background (no surface behind them), too thin to test,
+  hairline slivers, or hatches Rhino couldn't create. If fills are missing, that report says where
+  to look.
 * A region crossed by a tangent edge with `TangentEdges=No` gets one fill, from whichever face
   covers most of it.
 * Very large scenes are slower than Make2D, because each region needs a few ray casts.

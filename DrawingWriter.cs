@@ -189,37 +189,80 @@ namespace Chameleon
 
         // ------------------------------------------------------------------ objects
 
+        /// <summary>Regions whose hatch could not be created by any method in the last <see cref="AddFills"/>.</summary>
+        public int FailedFills { get; private set; }
+
         public int AddFills(List<DrawingFill> fills)
         {
             int pattern = SolidPattern();
             if (pattern < 0) throw new InvalidOperationException("Could not find or create the Solid hatch pattern.");
 
             int added = 0;
+            FailedFills = 0;
             var groups = fills.GroupBy(f => (Layer: FillLayer(f), Src: f.Source?.Index ?? -1, f.FaceIndex));
             foreach (var g in groups)
             {
                 var members = g.ToList();
-                var loopSets = new List<IEnumerable<Curve>>();
+                var attrs = FillAttributes(g.Key.Layer, members[0]);
 
+                // Try one hatch for touching pieces of the same surface ...
                 if (_opt.MergeFragments && members.Count > 1 && members.All(f => f.Boundaries.Length == 1))
                 {
                     var merged = TryUnion(members.Select(f => f.Boundaries[0]).ToList());
-                    if (merged != null) loopSets.Add(merged);
+                    if (merged != null)
+                    {
+                        int n = AddHatches(merged, pattern, attrs);
+                        if (n > 0) { added += n; continue; }
+                    }
                 }
-                if (loopSets.Count == 0)
-                    foreach (var f in members) loopSets.Add(f.Boundaries);
 
-                var first = members[0];
-                var attrs = FillAttributes(g.Key.Layer, first);
-                foreach (var loops in loopSets)
+                // ... otherwise (or if that failed) one hatch per region, never dropping a region silently.
+                foreach (var f in members)
                 {
-                    var hatches = Hatch.Create(loops, pattern, 0.0, 1.0, _tol);
-                    if (hatches == null) continue;
-                    foreach (var h in hatches)
-                        if (_doc.Objects.AddHatch(h, attrs) != Guid.Empty) added++;
+                    int n = AddHatches(f.Boundaries, pattern, attrs);
+                    if (n == 0) n = AddHatchesViaSurface(f.Boundaries, pattern, attrs);
+                    if (n == 0) FailedFills++;
+                    added += n;
                 }
             }
             return added;
+        }
+
+        int AddHatches(IEnumerable<Curve> loops, int pattern, ObjectAttributes attrs)
+        {
+            Hatch[] hatches = null;
+            try { hatches = Hatch.Create(loops, pattern, 0.0, 1.0, _tol); }
+            catch (Exception) { /* fall through to the next method */ }
+            if (hatches == null || hatches.Length == 0)
+            {
+                // A looser tolerance often succeeds where boundary segments meet only approximately.
+                try { hatches = Hatch.Create(loops, pattern, 0.0, 1.0, _tol * 10); }
+                catch (Exception) { hatches = null; }
+            }
+            int n = 0;
+            if (hatches != null)
+                foreach (var h in hatches)
+                    if (h != null && _doc.Objects.AddHatch(h, attrs) != Guid.Empty) n++;
+            return n;
+        }
+
+        /// <summary>Fallback: build a planar surface from the boundaries and hatch its faces.</summary>
+        int AddHatchesViaSurface(Curve[] loops, int pattern, ObjectAttributes attrs)
+        {
+            Brep[] breps = Brep.CreatePlanarBreps(loops, _tol * 10);
+            if (breps == null) return 0;
+            int n = 0;
+            foreach (var b in breps)
+            {
+                for (int i = 0; i < b.Faces.Count; i++)
+                {
+                    Hatch h = null;
+                    try { h = Hatch.CreateFromBrep(b, i, pattern, 0.0, 1.0, Point3d.Origin); }
+                    catch (Exception) { h = null; }
+                    if (h != null && _doc.Objects.AddHatch(h, attrs) != Guid.Empty) n++;
+                }
+            }
+            return n;
         }
 
         /// <summary>Union of touching outer loops; null if the result does not preserve the area.</summary>
